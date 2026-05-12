@@ -1,0 +1,55 @@
+<?php
+require_once '../../config/db.php';
+require_once '../../includes/auth_check.php';
+require_once '../../includes/ca_helpers.php';
+
+header('Content-Type: application/json');
+
+if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+    echo json_encode(['success' => false, 'message' => 'Invalid request']);
+    exit;
+}
+
+$submissionId   = (int)  ($_POST['submission_id']   ?? 0);
+$marksObtained  = (float)($_POST['marks_obtained']  ?? -1);
+$feedback       = trim(  $_POST['feedback']          ?? '');
+
+if (!$submissionId || $marksObtained < 0) {
+    echo json_encode(['success' => false, 'message' => 'Missing parameters']);
+    exit;
+}
+
+$lecturerId = $_SESSION['user_id'];
+
+// Save the mark
+$stmt = $conn->prepare("
+    UPDATE assignment_submissions
+    SET    marks_obtained = ?,
+           feedback       = ?,
+           marked_by      = ?,
+           marked_at      = NOW()
+    WHERE  id = ?
+");
+$stmt->bind_param('dsii', $marksObtained, $feedback, $lecturerId, $submissionId);
+$stmt->execute();
+$stmt->close();
+
+// Get student_id, course_id, academic_year_id for CA recalc
+$stmt = $conn->prepare("
+    SELECT  s.student_id,
+            a.course_id,
+            a.academic_year_id
+    FROM    assignment_submissions s
+    JOIN    assignments a ON a.id = s.assignment_id
+    WHERE   s.id = ?
+");
+$stmt->bind_param('i', $submissionId);
+$stmt->execute();
+$row = $stmt->get_result()->fetch_assoc();
+$stmt->close();
+
+if ($row) {
+    saveCAScore($conn, (int)$row['student_id'], (int)$row['course_id'], (int)$row['academic_year_id']);
+}
+
+echo json_encode(['success' => true, 'message' => 'Assignment marked and CA updated']);
